@@ -1,0 +1,25 @@
+name: Build Windows portable package
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - "v*"
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          architecture: "x64"
+      - name: Build portable package
+        shell: pwsh
+        run: .\tools\build_windows.ps1
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SubtitleMux-Windows-x64
+          path: dist/SubtitleMux-Windows-x64.zip
+          if-no-files-found: error
