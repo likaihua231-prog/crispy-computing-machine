@@ -1,0 +1,36 @@
+import tempfile
+import unittest
+from pathlib import Path
+
+from core.config import Config
+
+
+class ConfigTests(unittest.TestCase):
+    def test_first_load_creates_default_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            config = Config(path).load()
+            self.assertTrue(path.is_file())
+            self.assertEqual(config.get("download_threads"), 2)
+
+    def test_roundtrip_and_chainable_load(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            config = Config(path)
+            config.set("http_gap", 2.4)
+            config.set("schedule_days", ["周一", "周四"])
+            config.save()
+            loaded = Config(path).load()
+            self.assertIsInstance(loaded, Config)
+            self.assertEqual(loaded.get("http_gap"), 2.4)
+            self.assertEqual(loaded.get("schedule_days"), ["周一", "周四"])
+
+    def test_utf8_bom_is_supported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text('{"mode":"mux"}', encoding="utf-8-sig")
+            self.assertEqual(Config(path).load().get("mode"), "mux")
+
+
+if __name__ == "__main__":
+    unittest.main()
