@@ -1,7 +1,7 @@
 from PySide6.QtWidgets import (
     QCheckBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QHBoxLayout,
-    QLineEdit, QMessageBox, QPushButton, QSpinBox, QTimeEdit, QVBoxLayout,
-    QWidget, QComboBox,
+    QLineEdit, QMessageBox, QPushButton, QSpinBox, QVBoxLayout, QWidget,
+    QComboBox,
 )
 from datetime import datetime
 
@@ -24,6 +24,13 @@ class SettingsDialog(QDialog):
 
         self._check_field(form, "启用代理", "use_proxy")
         self._line_field(form, "代理地址", "proxy")
+        self._check_field(form, "搜索 SubtitleCat", "use_subtitlecat")
+        self._check_field(form, "搜索 OpenSubtitles", "use_opensubtitles")
+        api_key = QLineEdit(str(self.config.get("opensubtitles_api_key", "")))
+        api_key.setEchoMode(QLineEdit.EchoMode.Password)
+        api_key.setPlaceholderText("在 opensubtitles.com 申请 API Key")
+        form.addRow("OpenSubtitles API Key", api_key)
+        self.fields["opensubtitles_api_key"] = api_key
         self._double_field(form, "请求间隔（秒）", "http_gap", 0, 30, 0.2)
         self._spin_field(form, "下载并发数", "download_threads", 1, 8)
         self._spin_field(form, "失败重试次数", "retry", 0, 5)
@@ -119,6 +126,16 @@ class SettingsDialog(QDialog):
         self.fields[key] = field
 
     def _save(self):
+        if not (self.fields["use_subtitlecat"].isChecked()
+                or self.fields["use_opensubtitles"].isChecked()):
+            QMessageBox.warning(self, "设置无效", "至少选择一个字幕源。")
+            return
+        if (self.fields["use_opensubtitles"].isChecked()
+                and not self.fields["opensubtitles_api_key"].text().strip()):
+            QMessageBox.warning(
+                self, "设置无效", "启用 OpenSubtitles 前，请先填写 API Key。",
+            )
+            return
         for key, field in self.fields.items():
             if isinstance(field, QLineEdit):
                 value = field.text().strip()

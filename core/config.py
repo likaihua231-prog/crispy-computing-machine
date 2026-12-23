@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 APP_NAME = "SubtitleMux"
-CONFIG_VERSION = 3
+CONFIG_VERSION = 4
 
 DEFAULTS = {
     "config_version": CONFIG_VERSION,
@@ -19,6 +19,9 @@ DEFAULTS = {
     "download_threads": 2,
     "retry": 2,
     "shift": 0.0,
+    "use_subtitlecat": True,
+    "use_opensubtitles": False,
+    "opensubtitles_api_key": "",
     "move_origin": True,
     "schedule_enabled": False,
     "use_idle_gate": False,

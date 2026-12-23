@@ -10,8 +10,8 @@ from PySide6.QtCore import QThread, Signal
 
 from . import mux
 from .subtitle import (
-    Http, VIDEO_EXT, apply_shift, fetch_subtitle, find_subtitle,
-    find_subtitles, uniq_path,
+    Http, OpenSubtitlesSource, SubtitleCatSource, VIDEO_EXT, apply_shift,
+    fetch_subtitle, find_subtitle, find_subtitles, uniq_path,
 )
 
 S_PENDING = "pending"
@@ -119,6 +119,13 @@ class Engine(QThread):
             retry=config.get("retry", 0),
             diagnostic=self.logger.log,
         )
+        self.subtitle_sources = []
+        if config.get("use_subtitlecat", True):
+            self.subtitle_sources.append(SubtitleCatSource())
+        if config.get("use_opensubtitles", False):
+            self.subtitle_sources.append(
+                OpenSubtitlesSource(config.get("opensubtitles_api_key", ""))
+            )
         self._stats = {
             "download_success": 0, "download_fail": 0,
             "mux_success": 0, "mux_fail": 0,
@@ -149,7 +156,8 @@ class Engine(QThread):
         self._update(task)
         try:
             text, note = fetch_subtitle(
-                task.path, task.dur, self.http, diagnostic=self.logger.log)
+                task.path, task.dur, self.http, diagnostic=self.logger.log,
+                sources=self.subtitle_sources)
             target = Path(task.path).with_name(task.stem + ".zh.srt")
             target.write_text(text, encoding="utf-8")
             task.sub_path = str(target)
@@ -232,6 +240,10 @@ class Engine(QThread):
                                  and self.config.get("proxy", "").strip())
             self.logger.log("info", "字幕网络请求方式：" +
                             ("使用设置中的代理" if proxy_enabled else "直连"))
+            self.logger.log(
+                "info",
+                "启用字幕源：" + "、".join(source.name for source in self.subtitle_sources),
+            )
             if self.mode in ("mux", "full"):
                 total = sum(Path(task.path).stat().st_size for task in self.tasks
                             if Path(task.path).exists() and task.status == S_PENDING)

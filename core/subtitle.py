@@ -1,4 +1,6 @@
 import html
+import io
+import json
 import re
 import threading
 import time
@@ -225,6 +227,15 @@ def _safe_url(url):
     ))
 
 
+def _encode_url(url):
+    parts = urllib.parse.urlsplit(url)
+    path = urllib.parse.quote(parts.path, safe="/%:@!$&'()*+,;=-._~")
+    query = urllib.parse.quote(parts.query, safe=";/?:@&=+$,!~*'()-%._")
+    return urllib.parse.urlunsplit((
+        parts.scheme, parts.netloc, path, query, parts.fragment,
+    ))
+
+
 class SubtitleSource(Protocol):
     name: str
 
@@ -256,7 +267,17 @@ class Http:
             "Accept-Language": "zh-CN,zh;q=0.9,en;q=0.8",
         }
 
-    def get(self, url, timeout=60):
+    def get(self, url, timeout=60, headers=None):
+        return self._request(url, timeout=timeout, headers=headers)
+
+    def post_json(self, url, payload, timeout=60, headers=None):
+        request_headers = dict(headers or {})
+        request_headers.setdefault("Content-Type", "application/json")
+        body = json.dumps(payload).encode("utf-8")
+        return self._request(url, timeout=timeout, headers=request_headers, data=body)
+
+    def _request(self, url, timeout=60, headers=None, data=None):
+        url = _encode_url(url)
         error = None
         for attempt in range(self.retry + 1):
             if time.monotonic() - self._operation_started > self.total_timeout:
@@ -266,10 +287,36 @@ class Http:
                 if delay > 0:
                     time.sleep(delay)
                 self._last_request = time.monotonic()
-            request = urllib.request.Request(url, headers=self.headers)
+            request_headers = dict(self.headers)
+            request_headers.update(headers or {})
+            request = urllib.request.Request(url, data=data, headers=request_headers)
             try:
                 with self.opener.open(request, timeout=timeout) as response:
                     return response.read()
+            except urllib.error.HTTPError as exc:
+                error = exc
+                if exc.code not in {408, 425, 429, 500, 502, 503, 504}:
+                    _report(
+                        self.diagnostic,
+                        "error",
+                        f"HTTP 请求失败（不重试，HTTP {exc.code}）：{exc}",
+                    )
+                    raise RuntimeError(f"HTTP 请求失败：{exc}") from exc
+                if attempt < self.retry:
+                    delay = min(2 ** (attempt + 1), 8)
+                    _report(
+                        self.diagnostic,
+                        "warn",
+                        f"HTTP 请求失败（第 {attempt + 1}/{self.retry + 1} 次）：{exc}；"
+                        f"{delay} 秒后重试",
+                    )
+                    time.sleep(delay)
+                else:
+                    _report(
+                        self.diagnostic,
+                        "error",
+                        f"HTTP 请求重试 {self.retry} 次后仍失败：{exc}",
+                    )
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 error = exc
                 if attempt < self.retry:
@@ -374,6 +421,95 @@ class SubtitleCatSource:
         return None
 
 
+class OpenSubtitlesSource:
+    name = "OpenSubtitles"
+    api = "https://api.opensubtitles.com/api/v1"
+    user_agent = "SubtitleMux/1.0"
+
+    def __init__(self, api_key):
+        self.api_key = str(api_key or "").strip()
+
+    def _headers(self):
+        if not self.api_key:
+            raise RuntimeError("未配置 OpenSubtitles API Key")
+        return {
+            "Api-Key": self.api_key,
+            "User-Agent": self.user_agent,
+            "Accept": "application/json",
+            "Content-Type": "application/json",
+        }
+
+    def search(self, code, http=None, diagnostic=None):
+        client = http or Http()
+        params = urllib.parse.urlencode({
+            "query": code,
+            "languages": "zh",
+            "order_by": "download_count",
+            "order_direction": "desc",
+        })
+        url = f"{self.api}/subtitles?{params}"
+        _report(diagnostic, "info", f"[{self.name}] 搜索番号 {code}")
+        payload = client.get(url, headers=self._headers())
+        try:
+            response = json.loads(payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("OpenSubtitles 返回了无效 JSON") from exc
+        if not isinstance(response, dict) or not isinstance(response.get("data"), list):
+            raise RuntimeError("OpenSubtitles 返回格式异常")
+
+        wanted = {
+            re.sub(r"[^A-Z0-9]", "", candidate.upper())
+            for candidate in extract_codes(f"{code}.mp4")
+        }
+        results = []
+        for item in response["data"]:
+            if not isinstance(item, dict):
+                continue
+            attributes = item.get("attributes") or {}
+            files = attributes.get("files") or []
+            details = attributes.get("feature_details") or {}
+            title = " ".join(str(value or "") for value in (
+                attributes.get("release"), details.get("title"),
+                details.get("original_title"),
+                *(item.get("file_name") for item in files if isinstance(item, dict)),
+            ))
+            found = {
+                re.sub(r"[^A-Z0-9]", "", match.group(0).upper())
+                for match in CODE_RE.finditer(title)
+            }
+            if not wanted.intersection(found):
+                continue
+            for subtitle_file in files:
+                file_id = subtitle_file.get("file_id") if isinstance(subtitle_file, dict) else None
+                if file_id is None:
+                    continue
+                filename = str(subtitle_file.get("file_name") or title or code)
+                results.append({
+                    "rel": str(file_id),
+                    "title": filename,
+                })
+        _report(diagnostic, "info", f"[{self.name}] 找到 {len(results)} 个番号匹配候选")
+        return results
+
+    def subtitle_url(self, rel, http=None, diagnostic=None):
+        client = http or Http()
+        if not str(rel).isdigit():
+            raise ValueError("OpenSubtitles 字幕文件编号无效")
+        payload = client.post_json(
+            f"{self.api}/download",
+            {"file_id": int(rel)},
+            headers=self._headers(),
+        )
+        try:
+            response = json.loads(payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("OpenSubtitles 下载接口返回了无效 JSON") from exc
+        url = response.get("link") if isinstance(response, dict) else None
+        if not isinstance(url, str) or not url.startswith(("https://", "http://")):
+            raise RuntimeError("OpenSubtitles 未返回有效下载链接（可能是配额或权限限制）")
+        return url
+
+
 class SubtitleSearchError(RuntimeError):
     pass
 
@@ -414,12 +550,39 @@ def fetch_subtitle(video_path, duration, http=None, diagnostic=None, sources=Non
                             f"[{source.name}] 下载字幕：{_safe_url(download_url)}")
                     payload = client.get(download_url)
                     _report(diagnostic, "info", f"[{source.name}] 下载响应大小：{len(payload)} 字节")
+                    if zipfile.is_zipfile(io.BytesIO(payload)):
+                        with zipfile.ZipFile(io.BytesIO(payload)) as archive:
+                            subtitle_names = [
+                                name for name in archive.namelist()
+                                if Path(name).suffix.casefold() == ".srt"
+                                and not name.startswith(("/", "\\"))
+                                and ".." not in Path(name).parts
+                            ]
+                            if not subtitle_names:
+                                failures.append(f"{source.name} 下载 ZIP 中没有 SRT 文件")
+                                continue
+                            payload = archive.read(subtitle_names[0])
+                            _report(
+                                diagnostic, "info",
+                                f"[{source.name}] 已从 ZIP 解出字幕："
+                                f"{Path(subtitle_names[0]).name}",
+                            )
                     raw = payload.decode("utf-8-sig", errors="replace")
                     if re.search(r"^\s*<(?:!doctype\s+html|html)\b", raw, re.I):
                         failures.append(f"{source.name} 下载返回 HTML 页面而非字幕文件")
                         _report(diagnostic, "warn",
                                 f"[{source.name}] 下载链接返回 HTML 页面，而非 SRT 字幕")
                         continue
+                    _, _, _, subtitle_end = _subtitle_stats(raw)
+                    if duration and subtitle_end is not None:
+                        difference = subtitle_end - duration
+                        _report(
+                            diagnostic,
+                            "info",
+                            f"[{source.name}] 字幕末条={subtitle_end:.1f}s，"
+                            f"视频时长={duration:.1f}s，差值={difference:+.1f}s"
+                            "（差值不等同于字幕整体偏移）",
+                        )
                     valid, value = validate_subtitle(raw, duration)
                     if not valid:
                         failures.append(f"{source.name} 字幕校验失败：{value}")

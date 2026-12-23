@@ -4,8 +4,9 @@ import urllib.request
 from unittest.mock import patch
 
 from core.subtitle import (
-    Http, SITE, SubtitleCatSource, _safe_url, extract_codes, fetch_subtitle, fix_text_timeline,
-    shift_srt, strip_ads, validate_subtitle,
+    Http, OpenSubtitlesSource, SITE, SubtitleCatSource, _encode_url, _safe_url,
+    extract_codes, fetch_subtitle, fix_text_timeline, shift_srt, strip_ads,
+    validate_subtitle,
 )
 
 
@@ -60,9 +61,18 @@ class SubtitleSearchTests(unittest.TestCase):
         def __init__(self, pages):
             self.pages = pages
             self.urls = []
+            self.headers = []
 
-        def get(self, url):
+        def get(self, url, headers=None):
             self.urls.append(url)
+            self.headers.append(headers or {})
+            if url not in self.pages:
+                raise RuntimeError(f"no fixture for {url}")
+            return self.pages[url]
+
+        def post_json(self, url, payload, headers=None):
+            self.urls.append(url)
+            self.headers.append(headers or {})
             if url not in self.pages:
                 raise RuntimeError(f"no fixture for {url}")
             return self.pages[url]
@@ -154,11 +164,75 @@ class SubtitleSearchTests(unittest.TestCase):
         self.assertEqual(source.asserted_code, "STARS-209")
         self.assertTrue(any("FixtureSource" in message for _, message in diagnostics))
 
+    def test_opensubtitles_source_searches_exact_code_and_resolves_download_link(self):
+        source = OpenSubtitlesSource("test-api-key")
+        query_url = (
+            f"{source.api}/subtitles?query=STARS-209&languages=zh"
+            "&order_by=download_count&order_direction=desc"
+        )
+        download_api = f"{source.api}/download"
+        client = self.FakeHttp({
+            query_url: (
+                '{"data":['
+                '{"attributes":{"release":"STARS-209 Chinese",'
+                '"files":[{"file_id":321,"file_name":"STARS-209.zh.srt"}]}},'
+                '{"attributes":{"release":"STARS-2099 Chinese",'
+                '"files":[{"file_id":322,"file_name":"unrelated.srt"}]}}]}'
+            ).encode(),
+            download_api: b'{"link":"https://download.example/subtitle.zip"}',
+        })
+        results = source.search("STARS-209", client)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["rel"], "321")
+        self.assertEqual(source.subtitle_url(results[0]["rel"], client),
+                         "https://download.example/subtitle.zip")
+        self.assertEqual(client.headers[0]["Api-Key"], "test-api-key")
+        self.assertEqual(client.headers[1]["Api-Key"], "test-api-key")
+
+    def test_opensubtitles_source_requires_api_key(self):
+        with self.assertRaisesRegex(RuntimeError, "API Key"):
+            OpenSubtitlesSource("").search("STARS-209", self.FakeHttp({}))
+
+    def test_fetch_logs_subtitle_end_difference_without_using_it_as_shift(self):
+        source = self._fixture_source()
+        subtitle = (
+            "1\n00:00:01,000 --> 00:00:02,000\n"
+            + "这是有效的简体中文字幕内容。" * 5 + "\n"
+        )
+        client = self.FakeHttp({"fixture://subtitle": subtitle.encode()})
+        diagnostics = []
+        fetch_subtitle(
+            "STARS-209.mp4", 5, client, sources=[source],
+            diagnostic=lambda level, message: diagnostics.append(message),
+        )
+        self.assertTrue(any("差值=-3.0s" in message for message in diagnostics))
+
+    @staticmethod
+    def _fixture_source():
+        class FixtureSource:
+            name = "FixtureSource"
+
+            def search(self, code, http=None, diagnostic=None):
+                return [{"rel": "detail", "title": code}]
+
+            def subtitle_url(self, rel, http=None, diagnostic=None):
+                return "fixture://subtitle"
+
+        return FixtureSource()
+
     def test_diagnostic_urls_redact_credential_parameters(self):
         safe = _safe_url("https://example.test/search?q=STARS-209&access_token=secret")
         self.assertIn("q=STARS-209", safe)
         self.assertIn("access_token=%5Bredacted%5D", safe)
         self.assertNotIn("secret", safe)
+
+    def test_url_path_encodes_spaces_and_unicode_and_preserves_escapes(self):
+        url = "https://example.test/subs/字幕 甲%20.srt?lang=中文"
+        self.assertEqual(
+            _encode_url(url),
+            "https://example.test/subs/%E5%AD%97%E5%B9%95%20%E7%94%B2%20.srt"
+            "?lang=%E4%B8%AD%E6%96%87",
+        )
 
     def test_http_retries_transient_connection_reset(self):
         diagnostics = []
@@ -195,6 +269,16 @@ class SubtitleSearchTests(unittest.TestCase):
             self.assertEqual(http.get("https://example.test"), b"ok")
         self.assertTrue(any("后重试" in message for _, message in diagnostics))
         self.assertEqual(len(responses), 0)
+
+    def test_http_does_not_retry_not_found(self):
+        http = Http(use_proxy=False, gap=0, retry=2)
+        error = urllib.error.HTTPError(
+            "https://example.test/missing.srt", 404, "Not Found", {}, None,
+        )
+        with patch.object(http.opener, "open", side_effect=error) as open_request:
+            with self.assertRaisesRegex(RuntimeError, "404"):
+                http.get("https://example.test/missing.srt")
+        open_request.assert_called_once()
 
     def test_http_proxy_is_optional_and_uses_configured_address(self):
         direct = Http(use_proxy=False, proxy="http://127.0.0.1:7890")
