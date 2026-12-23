@@ -35,12 +35,20 @@ class ConfigTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
             path.write_text(
-                '{"use_proxy":true,"proxy":"http://127.0.0.1:20085"}',
+                '{"use_proxy":true,"proxy":"http://127.0.0.1:20085","retry":0}',
                 encoding="utf-8",
             )
             config = Config(path).load()
             self.assertNotIn("use_proxy", config.data)
             self.assertNotIn("proxy", config.data)
+            self.assertEqual(config.get("retry"), 2)
+
+    def test_explicit_no_retry_is_preserved_in_current_config(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text('{"config_version":2,"retry":0}', encoding="utf-8")
+            config = Config(path).load()
+            self.assertEqual(config.get("retry"), 0)
 
 
 if __name__ == "__main__":

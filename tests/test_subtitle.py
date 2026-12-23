@@ -1,7 +1,9 @@
 import unittest
+import urllib.error
+from unittest.mock import patch
 
 from core.subtitle import (
-    SITE, SubtitleCatSource, _safe_url, extract_codes, fetch_subtitle, fix_text_timeline,
+    Http, SITE, SubtitleCatSource, _safe_url, extract_codes, fetch_subtitle, fix_text_timeline,
     shift_srt, strip_ads, validate_subtitle,
 )
 
@@ -156,6 +158,42 @@ class SubtitleSearchTests(unittest.TestCase):
         self.assertIn("q=STARS-209", safe)
         self.assertIn("access_token=%5Bredacted%5D", safe)
         self.assertNotIn("secret", safe)
+
+    def test_http_retries_transient_connection_reset(self):
+        diagnostics = []
+        http = Http(
+            use_proxy=False,
+            gap=0,
+            retry=2,
+            diagnostic=lambda level, message: diagnostics.append((level, message)),
+        )
+        responses = [
+            urllib.error.URLError(ConnectionResetError(10054, "connection reset")),
+            b"ok",
+        ]
+
+        def fake_open(*args, **kwargs):
+            result = responses.pop(0)
+            if isinstance(result, Exception):
+                raise result
+
+            class Response:
+                def __enter__(self):
+                    return self
+
+                def __exit__(self, *exc):
+                    return False
+
+                def read(self):
+                    return result
+
+            return Response()
+
+        with patch.object(http.opener, "open", side_effect=fake_open), patch(
+                "core.subtitle.time.sleep"):
+            self.assertEqual(http.get("https://example.test"), b"ok")
+        self.assertTrue(any("后重试" in message for _, message in diagnostics))
+        self.assertEqual(len(responses), 0)
 
 
 if __name__ == "__main__":

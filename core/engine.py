@@ -117,6 +117,7 @@ class Engine(QThread):
             proxy="",
             gap=config.get("http_gap", 1.2),
             retry=config.get("retry", 0),
+            diagnostic=self.logger.log,
         )
         self._stats = {
             "download_success": 0, "download_fail": 0,

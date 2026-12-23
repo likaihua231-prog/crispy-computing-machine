@@ -236,7 +236,7 @@ class SubtitleSource(Protocol):
 
 
 class Http:
-    def __init__(self, use_proxy=True, proxy="", gap=1.2, retry=0):
+    def __init__(self, use_proxy=True, proxy="", gap=1.2, retry=2, diagnostic=None):
         handlers = []
         if use_proxy and proxy:
             handlers.append(urllib.request.ProxyHandler({"http": proxy, "https": proxy}))
@@ -245,6 +245,7 @@ class Http:
         self.opener = urllib.request.build_opener(*handlers)
         self.gap = max(0.0, float(gap))
         self.retry = max(0, int(retry))
+        self.diagnostic = diagnostic
         self._last_request = 0.0
         self._operation_started = time.monotonic()
         self.total_timeout = 40 * 60
@@ -272,7 +273,20 @@ class Http:
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 error = exc
                 if attempt < self.retry:
-                    time.sleep(min(2 ** attempt, 5))
+                    delay = min(2 ** (attempt + 1), 8)
+                    _report(
+                        self.diagnostic,
+                        "warn",
+                        f"HTTP 请求失败（第 {attempt + 1}/{self.retry + 1} 次）：{exc}；"
+                        f"{delay} 秒后重试",
+                    )
+                    time.sleep(delay)
+                else:
+                    _report(
+                        self.diagnostic,
+                        "error",
+                        f"HTTP 请求重试 {self.retry} 次后仍失败：{exc}",
+                    )
         raise RuntimeError(f"HTTP 请求失败：{error}") from error
 
 

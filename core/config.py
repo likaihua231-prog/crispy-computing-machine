@@ -5,15 +5,17 @@ from pathlib import Path
 
 
 APP_NAME = "SubtitleMux"
+CONFIG_VERSION = 2
 
 DEFAULTS = {
+    "config_version": CONFIG_VERSION,
     "out_dir": "",
     "done_dir": "",
     "log_dir": "",
     "ffmpeg": "",
     "http_gap": 1.2,
     "download_threads": 2,
-    "retry": 0,
+    "retry": 2,
     "shift": 0.0,
     "move_origin": True,
     "schedule_enabled": False,
@@ -45,12 +47,20 @@ class Config:
         self.data = dict(DEFAULTS)
 
     def load(self):
+        migrated = False
         if self.path.is_file():
             try:
                 with self.path.open("r", encoding="utf-8-sig") as file:
                     stored = json.load(file)
                 if isinstance(stored, dict):
                     self.data.update(stored)
+                    if stored.get("config_version", 1) < CONFIG_VERSION:
+                        if self.data.get("retry") == 0:
+                            self.data["retry"] = DEFAULTS["retry"]
+                        self.data["config_version"] = CONFIG_VERSION
+                        migrated = True
+                    if "use_proxy" in self.data or "proxy" in self.data:
+                        migrated = True
                     self.data.pop("use_proxy", None)
                     self.data.pop("proxy", None)
             except (OSError, ValueError) as exc:
@@ -58,6 +68,8 @@ class Config:
         if not self.data.get("ffmpeg"):
             self.data["ffmpeg"] = default_ffmpeg()
         if not self.path.exists():
+            self.save()
+        elif migrated:
             self.save()
         return self
 
