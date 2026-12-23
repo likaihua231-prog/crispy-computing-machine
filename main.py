@@ -7,6 +7,8 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from core.config import APP_NAME, Config, app_dir
 from ui.main_window import MainWindow
 
+LOCK_STALE_TIME_MS = 30_000
+
 
 def main():
     base = str(app_dir())
@@ -15,10 +17,11 @@ def main():
     app = QApplication(sys.argv)
     app.setApplicationName(APP_NAME)
     lock = QLockFile(str(Path.home() / ".subtitlemux.lock"))
-    lock.setStaleLockTime(0)
+    lock.setStaleLockTime(LOCK_STALE_TIME_MS)
     if not lock.tryLock(100):
         QMessageBox.information(None, APP_NAME, "程序已在运行")
         return 0
+    app.aboutToQuit.connect(lock.unlock)
     try:
         config = Config().load()
         window = MainWindow(config)

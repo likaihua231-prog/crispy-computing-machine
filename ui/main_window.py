@@ -8,7 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import QThread, QTimer, Qt, Signal
 from PySide6.QtGui import QIcon, QFont
 from PySide6.QtWidgets import (
-    QComboBox, QFileDialog, QHBoxLayout, QLabel, QListWidget, QMainWindow,
+    QApplication, QComboBox, QFileDialog, QHBoxLayout, QLabel, QListWidget, QMainWindow,
     QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton, QSplitter, QStatusBar,
     QTableView, QSystemTrayIcon, QToolBar, QVBoxLayout, QWidget,
 )
@@ -383,6 +383,7 @@ class MainWindow(QMainWindow):
             self.tray.hide()
         self._allow_close = True
         self.close()
+        QApplication.instance().quit()
 
     def closeEvent(self, event):
         if not self._allow_close and self.config.get("minimize_to_tray", True) and self.tray:
