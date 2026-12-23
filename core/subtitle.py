@@ -301,7 +301,11 @@ class SubtitleCatSource:
         parser.feed(page_text)
         detail_links = [
             anchor for anchor in parser.anchors
-            if re.search(r"(?:^|/)subs/[^/]+\.html", anchor["attrs"].get("href", ""), re.I)
+            if re.search(
+                r"(?:^|/)subs/(?:[^/?#]+/)*[^/?#]+\.html(?:[?#]|$)",
+                anchor["attrs"].get("href", ""),
+                re.I,
+            )
         ]
         _report(diagnostic, "info",
                 f"[{self.name}] 搜索页返回 {len(page)} 字节，共解析到 "

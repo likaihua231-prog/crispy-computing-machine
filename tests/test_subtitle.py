@@ -105,6 +105,23 @@ class SubtitleSearchTests(unittest.TestCase):
         self.assertTrue(any("0 个链接" in message for _, message in diagnostics))
         self.assertTrue(any("没有匹配候选" in message for _, message in diagnostics))
 
+    def test_subtitlecat_search_accepts_nested_subs_path(self):
+        url = f"{SITE}/index.php?search=STARS-145"
+        result_url = (
+            f"{SITE}/subs/321/"
+            "hdd600.com%40STARS-145_UNCENSORED_LEAKED_NOWATERMARK.html"
+        )
+        client = self.FakeHttp({
+            url: (
+                '<a href="/subs/321/hdd600.com%40STARS-145_'
+                'UNCENSORED_LEAKED_NOWATERMARK.html">'
+                "STARS-145 简体中文</a>"
+            ).encode("utf-8")
+        })
+        results = SubtitleCatSource().search("STARS-145", http=client)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["rel"], result_url)
+
     def test_fetch_accepts_an_additional_source_adapter(self):
         class CustomSource:
             name = "FixtureSource"
