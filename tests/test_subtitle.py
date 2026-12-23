@@ -1,6 +1,9 @@
 import unittest
 
-from core.subtitle import extract_codes, fix_text_timeline, shift_srt, strip_ads, validate_subtitle
+from core.subtitle import (
+    SITE, SubtitleCatSource, _safe_url, extract_codes, fetch_subtitle, fix_text_timeline,
+    shift_srt, strip_ads, validate_subtitle,
+)
 
 
 class ExtractCodesTests(unittest.TestCase):
@@ -47,6 +50,95 @@ class SubtitleTextTests(unittest.TestCase):
         self.assertIn("00:00:04,900", result)
         self.assertIn("00:00:01,000 --> 00:00:02,000", result)
         self.assertTrue(note)
+
+
+class SubtitleSearchTests(unittest.TestCase):
+    class FakeHttp:
+        def __init__(self, pages):
+            self.pages = pages
+            self.urls = []
+
+        def get(self, url):
+            self.urls.append(url)
+            if url not in self.pages:
+                raise RuntimeError(f"no fixture for {url}")
+            return self.pages[url]
+
+    def test_subtitlecat_search_and_diagnostics_report_each_stage(self):
+        search_url = f"{SITE}/index.php?search=STARS-209"
+        detail_url = f"{SITE}/subs/stars-209.html"
+        download_url = f"{SITE}/download/zh.srt"
+        subtitle = (
+            "1\n00:00:01,000 --> 00:00:02,000\n"
+            + "这是有效的简体中文字幕内容。" * 5
+            + "\n"
+        )
+        client = self.FakeHttp({
+            search_url: b'<a href="/subs/stars-209.html" title="STARS-209 Chinese">sub</a>',
+            detail_url: '<a href="/download/zh.srt">简体中文</a>'.encode("utf-8"),
+            download_url: subtitle.encode("utf-8"),
+        })
+        diagnostics = []
+        text, note = fetch_subtitle(
+            "STARS-209.FHD.mp4", 0, client,
+            diagnostic=lambda level, message: diagnostics.append((level, message)),
+        )
+        self.assertIn("有效的简体中文字幕", text)
+        self.assertIn("STARS-209", note)
+        self.assertEqual(client.urls, [search_url, detail_url, download_url])
+        messages = "\n".join(message for _, message in diagnostics)
+        self.assertIn("提取番号=STARS-209", messages)
+        self.assertIn("符合详情页规则", messages)
+        self.assertIn("找到中文字幕链接", messages)
+        self.assertIn("通过校验", messages)
+
+    def test_search_diagnostics_distinguish_empty_result_page(self):
+        client = self.FakeHttp({
+            f"{SITE}/index.php?search=STARS-209": b"<html><body>No matching anchors</body></html>"
+        })
+        diagnostics = []
+        results = SubtitleCatSource().search(
+            "STARS-209", client,
+            diagnostic=lambda level, message: diagnostics.append((level, message)),
+        )
+        self.assertEqual(results, [])
+        self.assertTrue(any("0 个链接" in message for _, message in diagnostics))
+        self.assertTrue(any("没有匹配候选" in message for _, message in diagnostics))
+
+    def test_fetch_accepts_an_additional_source_adapter(self):
+        class CustomSource:
+            name = "FixtureSource"
+
+            def search(self, code, http=None, diagnostic=None):
+                self.asserted_code = code
+                return [{"rel": "fixture://detail", "title": f"{code} zh-CN"}]
+
+            def subtitle_url(self, rel, http=None, diagnostic=None):
+                return "fixture://subtitle"
+
+        source = CustomSource()
+        client = self.FakeHttp({
+            "fixture://subtitle": (
+                "1\n00:00:01,000 --> 00:00:02,000\n"
+                + "这是有效的简体中文字幕内容。" * 5 + "\n"
+            ).encode("utf-8")
+        })
+        diagnostics = []
+        text, note = fetch_subtitle(
+            "STARS-209.FHD.mp4", 0, client,
+            diagnostic=lambda level, message: diagnostics.append((level, message)),
+            sources=[source],
+        )
+        self.assertIn("有效的简体中文字幕", text)
+        self.assertIn("STARS-209", note)
+        self.assertEqual(source.asserted_code, "STARS-209")
+        self.assertTrue(any("FixtureSource" in message for _, message in diagnostics))
+
+    def test_diagnostic_urls_redact_credential_parameters(self):
+        safe = _safe_url("https://example.test/search?q=STARS-209&access_token=secret")
+        self.assertIn("q=STARS-209", safe)
+        self.assertIn("access_token=%5Bredacted%5D", safe)
+        self.assertNotIn("secret", safe)
 
 
 if __name__ == "__main__":

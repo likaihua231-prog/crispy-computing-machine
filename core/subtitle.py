@@ -8,6 +8,7 @@ import urllib.request
 import zipfile
 from html.parser import HTMLParser
 from pathlib import Path
+from typing import Protocol
 
 SITE = "https://www.subtitlecat.com"
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".avi", ".ts", ".wmv", ".flv", ".webm"}
@@ -205,6 +206,35 @@ class _AnchorParser(HTMLParser):
             self.current = None
 
 
+def _report(diagnostic, level, message):
+    if diagnostic:
+        diagnostic(level, message)
+
+
+def _safe_url(url):
+    parts = urllib.parse.urlsplit(url)
+    query = urllib.parse.parse_qsl(parts.query, keep_blank_values=True)
+    safe_query = [
+        (key, "[redacted]" if re.search(r"token|key|secret|password|auth|signature", key, re.I)
+         else value)
+        for key, value in query
+    ]
+    return urllib.parse.urlunsplit((
+        parts.scheme, parts.netloc, parts.path,
+        urllib.parse.urlencode(safe_query), parts.fragment,
+    ))
+
+
+class SubtitleSource(Protocol):
+    name: str
+
+    def search(self, code, http=None, diagnostic=None):
+        ...
+
+    def subtitle_url(self, rel, http=None, diagnostic=None):
+        ...
+
+
 class Http:
     def __init__(self, use_proxy=True, proxy="", gap=1.2, retry=0):
         handlers = []
@@ -251,59 +281,145 @@ def _title_key(title):
 
 
 def sc_search(code, http=None):
-    client = http or Http()
-    url = f"{SITE}/index.php?search={urllib.parse.quote(code)}"
-    parser = _AnchorParser()
-    parser.feed(client.get(url).decode("utf-8", errors="replace"))
-    candidates = []
-    target = _title_key(code)
-    for anchor in parser.anchors:
-        href = anchor["attrs"].get("href", "")
-        if not re.search(r"(?:^|/)subs/[^/]+\.html", href, re.I):
-            continue
-        title = html.unescape(anchor["attrs"].get("title", "") or anchor["text"]).strip()
-        key = _title_key(title)
-        score = 100 if key == target else 80 if key.startswith(target) else 60 if target in key else 0
-        if re.search(r"zh|chinese|简体|中文", title, re.I):
-            score += 10
-        if score:
-            candidates.append((score, urllib.parse.urljoin(SITE, href), title))
-    candidates.sort(key=lambda item: item[0], reverse=True)
-    return [{"rel": rel, "title": title} for _, rel, title in candidates[:4]]
+    return SubtitleCatSource().search(code, http=http)
+
+
+class SubtitleCatSource:
+    name = "SubtitleCat"
+
+    def search(self, code, http=None, diagnostic=None):
+        client = http or Http()
+        url = f"{SITE}/index.php?search={urllib.parse.quote(code)}"
+        _report(diagnostic, "info", f"[{self.name}] 搜索番号 {code}：{_safe_url(url)}")
+        try:
+            page = client.get(url)
+        except RuntimeError as exc:
+            _report(diagnostic, "error", f"[{self.name}] 搜索页请求失败：{exc}")
+            raise
+        page_text = page.decode("utf-8", errors="replace")
+        parser = _AnchorParser()
+        parser.feed(page_text)
+        detail_links = [
+            anchor for anchor in parser.anchors
+            if re.search(r"(?:^|/)subs/[^/]+\.html", anchor["attrs"].get("href", ""), re.I)
+        ]
+        _report(diagnostic, "info",
+                f"[{self.name}] 搜索页返回 {len(page)} 字节，共解析到 "
+                f"{len(parser.anchors)} 个链接，"
+                f"其中 {len(detail_links)} 个符合详情页规则")
+        if re.search(r"captcha|verify you are human|access denied|cloudflare", page_text, re.I):
+            _report(diagnostic, "warn",
+                    f"[{self.name}] 搜索页疑似返回验证/拦截页面，而非正常搜索结果")
+        candidates = []
+        target = _title_key(code)
+        for anchor in detail_links:
+            href = anchor["attrs"].get("href", "")
+            title = html.unescape(anchor["attrs"].get("title", "") or anchor["text"]).strip()
+            key = _title_key(title)
+            score = 100 if key == target else 80 if key.startswith(target) else 60 if target in key else 0
+            if re.search(r"zh|chinese|简体|中文", title, re.I):
+                score += 10
+            if score:
+                candidates.append((score, urllib.parse.urljoin(SITE, href), title))
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        results = [{"rel": rel, "title": title} for _, rel, title in candidates[:4]]
+        if results:
+            _report(diagnostic, "info",
+                    f"[{self.name}] 找到 {len(results)} 个候选详情页："
+                    + "；".join(item["title"] or item["rel"] for item in results))
+        else:
+            _report(diagnostic, "warn",
+                    f"[{self.name}] 没有匹配候选；请检查页面结构、搜索结果标题或番号")
+        return results
+
+    def subtitle_url(self, rel, http=None, diagnostic=None):
+        client = http or Http()
+        url = urllib.parse.urljoin(SITE, rel)
+        _report(diagnostic, "info", f"[{self.name}] 检查详情页：{url}")
+        try:
+            page = client.get(url)
+        except RuntimeError as exc:
+            _report(diagnostic, "error", f"[{self.name}] 详情页请求失败：{exc}")
+            raise
+        parser = _AnchorParser()
+        parser.feed(page.decode("utf-8", errors="replace"))
+        _report(diagnostic, "info",
+                f"[{self.name}] 详情页返回 {len(page)} 字节，解析到 {len(parser.anchors)} 个链接")
+        for anchor in parser.anchors:
+            href = anchor["attrs"].get("href", "")
+            if re.search(r"(?:zh-CN|zh)\.srt(?:$|[?#])", href, re.I):
+                result = urllib.parse.urljoin(SITE, href)
+                _report(diagnostic, "info",
+                        f"[{self.name}] 找到中文字幕链接：{_safe_url(result)}")
+                return result
+        _report(diagnostic, "warn", f"[{self.name}] 详情页没有找到 zh-CN.srt 或 zh.srt 链接")
+        return None
+
+
+class SubtitleSearchError(RuntimeError):
+    pass
 
 
 def sc_zh_srt(rel, http=None):
-    client = http or Http()
-    parser = _AnchorParser()
-    parser.feed(client.get(urllib.parse.urljoin(SITE, rel)).decode("utf-8", errors="replace"))
-    for anchor in parser.anchors:
-        href = anchor["attrs"].get("href", "")
-        if re.search(r"(?:zh-CN|zh)\.srt(?:$|[?#])", href, re.I):
-            return urllib.parse.urljoin(SITE, href)
-    return None
+    return SubtitleCatSource().subtitle_url(rel, http=http)
 
 
-def fetch_subtitle(video_path, duration, http=None):
+def fetch_subtitle(video_path, duration, http=None, diagnostic=None, sources=None):
     video_path = Path(video_path)
     client = http or Http()
-    for code in extract_codes(video_path.name):
-        try:
-            results = sc_search(code, client)
-        except RuntimeError:
-            continue
-        for result in results[:4]:
+    codes = extract_codes(video_path.name)
+    if not codes:
+        message = f"无法从文件名提取番号：{video_path.name}"
+        _report(diagnostic, "error", message)
+        raise SubtitleSearchError(message)
+    _report(diagnostic, "info", f"字幕搜索开始：文件={video_path.name}；提取番号={', '.join(codes)}")
+    source_list = list(sources) if sources is not None else [SubtitleCatSource()]
+    failures = []
+    for source in source_list:
+        for code in codes:
             try:
-                download_url = sc_zh_srt(result["rel"], client)
-                if not download_url:
-                    continue
-                raw = client.get(download_url).decode("utf-8-sig", errors="replace")
-                valid, value = validate_subtitle(raw, duration)
-                if valid:
-                    text, note = fix_text_timeline(value, duration)
-                    return text, f"{code}：{result['title']}" + (f"；{note}" if note else "")
-            except (RuntimeError, ValueError):
+                results = source.search(code, http=client, diagnostic=diagnostic)
+            except Exception as exc:
+                failures.append(f"{source.name} 搜索失败：{exc}")
                 continue
-    raise RuntimeError("未找到通过校验的简体中文字幕")
+            if not results:
+                failures.append(f"{source.name} 未解析到番号 {code} 的候选结果")
+                continue
+            for result in results:
+                try:
+                    download_url = source.subtitle_url(
+                        result["rel"], http=client, diagnostic=diagnostic)
+                    if not download_url:
+                        failures.append(f"{source.name} 详情页没有简体中文字幕链接：{result['title']}")
+                        continue
+                    _report(diagnostic, "info",
+                            f"[{source.name}] 下载字幕：{_safe_url(download_url)}")
+                    payload = client.get(download_url)
+                    _report(diagnostic, "info", f"[{source.name}] 下载响应大小：{len(payload)} 字节")
+                    raw = payload.decode("utf-8-sig", errors="replace")
+                    if re.search(r"^\s*<(?:!doctype\s+html|html)\b", raw, re.I):
+                        failures.append(f"{source.name} 下载返回 HTML 页面而非字幕文件")
+                        _report(diagnostic, "warn",
+                                f"[{source.name}] 下载链接返回 HTML 页面，而非 SRT 字幕")
+                        continue
+                    valid, value = validate_subtitle(raw, duration)
+                    if not valid:
+                        failures.append(f"{source.name} 字幕校验失败：{value}")
+                        _report(diagnostic, "warn",
+                                f"[{source.name}] 字幕校验失败（{result['title']}）：{value}")
+                        continue
+                    text, note = fix_text_timeline(value, duration)
+                    _report(diagnostic, "success",
+                            f"[{source.name}] 字幕下载并通过校验：{result['title']}")
+                    return text, f"{code}：{result['title']}" + (f"；{note}" if note else "")
+                except Exception as exc:
+                    failures.append(f"{source.name} 候选处理失败：{exc}")
+                    _report(diagnostic, "error",
+                            f"[{source.name}] 候选处理失败（{result.get('title', '')}）：{exc}")
+    detail = "；".join(failures[-8:]) or "没有可用字幕源"
+    message = f"未找到通过校验的简体中文字幕。诊断：{detail}"
+    _report(diagnostic, "error", message)
+    raise SubtitleSearchError(message)
 
 
 def find_subtitles(video_path):

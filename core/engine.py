@@ -147,7 +147,8 @@ class Engine(QThread):
         task.status = S_FETCHING
         self._update(task)
         try:
-            text, note = fetch_subtitle(task.path, task.dur, self.http)
+            text, note = fetch_subtitle(
+                task.path, task.dur, self.http, diagnostic=self.logger.log)
             target = Path(task.path).with_name(task.stem + ".zh.srt")
             target.write_text(text, encoding="utf-8")
             task.sub_path = str(target)
