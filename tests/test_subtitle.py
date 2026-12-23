@@ -4,9 +4,9 @@ import urllib.request
 from unittest.mock import patch
 
 from core.subtitle import (
-    Http, OpenSubtitlesSource, SITE, SubtitleCatSource, _encode_url, _safe_url,
-    extract_codes, fetch_subtitle, fix_text_timeline, shift_srt, strip_ads,
-    validate_subtitle,
+    Http, OpenSubtitlesSource, SITE, SubtitleCatSource, SubDLSource,
+    _encode_url, _safe_error, _safe_url, extract_codes, fetch_subtitle,
+    fix_text_timeline, shift_srt, strip_ads, validate_subtitle,
 )
 
 
@@ -192,6 +192,36 @@ class SubtitleSearchTests(unittest.TestCase):
     def test_opensubtitles_source_requires_api_key(self):
         with self.assertRaisesRegex(RuntimeError, "API Key"):
             OpenSubtitlesSource("").search("STARS-209", self.FakeHttp({}))
+
+    def test_subdl_source_filters_to_matching_chinese_candidate(self):
+        source = SubDLSource("subdl-test-key")
+        query = (
+            f"{source.api}?api_key=subdl-test-key&film_name=STARS-209"
+            "&languages=ZH&type=movie&subs_per_page=30"
+        )
+        client = self.FakeHttp({
+            query: (
+                '{"status":true,"subtitles":['
+                '{"language":"ZH","release_name":"STARS-209 Chinese",'
+                '"url":"/subtitle/12345.zip"},'
+                '{"language":"EN","release_name":"STARS-209 English",'
+                '"url":"/subtitle/12346.zip"},'
+                '{"language":"ZH","release_name":"STARS-2090 Chinese",'
+                '"url":"/subtitle/12347.zip"}]}'
+            ).encode(),
+        })
+        results = source.search("STARS-209", client)
+        self.assertEqual(len(results), 1)
+        self.assertEqual(results[0]["rel"], "/subtitle/12345.zip")
+        self.assertEqual(source.subtitle_url(results[0]["rel"]),
+                         "https://dl.subdl.com/subtitle/12345.zip")
+
+    def test_http_redacts_api_key_from_errors(self):
+        safe = _safe_error(
+            "HTTP 401 for https://example.test/search?api_key=private-subdl-key"
+        )
+        self.assertIn("api_key=[redacted]", safe)
+        self.assertNotIn("private-subdl-key", safe)
 
     def test_fetch_logs_subtitle_end_difference_without_using_it_as_shift(self):
         source = self._fixture_source()

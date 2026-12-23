@@ -236,6 +236,14 @@ def _encode_url(url):
     ))
 
 
+def _safe_error(error):
+    return re.sub(
+        r"(?i)([?&](?:api_key|key|token)=)[^&\s]+",
+        r"\1[redacted]",
+        str(error),
+    )
+
+
 class SubtitleSource(Protocol):
     name: str
 
@@ -296,18 +304,21 @@ class Http:
             except urllib.error.HTTPError as exc:
                 error = exc
                 if exc.code not in {408, 425, 429, 500, 502, 503, 504}:
+                    safe_error = _safe_error(exc)
                     _report(
                         self.diagnostic,
                         "error",
-                        f"HTTP 请求失败（不重试，HTTP {exc.code}）：{exc}",
+                        f"HTTP 请求失败（不重试，HTTP {exc.code}）：{safe_error}",
                     )
-                    raise RuntimeError(f"HTTP 请求失败：{exc}") from exc
+                    raise RuntimeError(f"HTTP 请求失败：{safe_error}") from exc
                 if attempt < self.retry:
                     delay = min(2 ** (attempt + 1), 8)
+                    safe_error = _safe_error(exc)
                     _report(
                         self.diagnostic,
                         "warn",
-                        f"HTTP 请求失败（第 {attempt + 1}/{self.retry + 1} 次）：{exc}；"
+                        f"HTTP 请求失败（第 {attempt + 1}/{self.retry + 1} 次）："
+                        f"{safe_error}；"
                         f"{delay} 秒后重试",
                     )
                     time.sleep(delay)
@@ -315,7 +326,7 @@ class Http:
                     _report(
                         self.diagnostic,
                         "error",
-                        f"HTTP 请求重试 {self.retry} 次后仍失败：{exc}",
+                        f"HTTP 请求重试 {self.retry} 次后仍失败：{_safe_error(exc)}",
                     )
             except (urllib.error.URLError, TimeoutError, OSError) as exc:
                 error = exc
@@ -324,7 +335,8 @@ class Http:
                     _report(
                         self.diagnostic,
                         "warn",
-                        f"HTTP 请求失败（第 {attempt + 1}/{self.retry + 1} 次）：{exc}；"
+                        f"HTTP 请求失败（第 {attempt + 1}/{self.retry + 1} 次）："
+                        f"{_safe_error(exc)}；"
                         f"{delay} 秒后重试",
                     )
                     time.sleep(delay)
@@ -332,9 +344,10 @@ class Http:
                     _report(
                         self.diagnostic,
                         "error",
-                        f"HTTP 请求重试 {self.retry} 次后仍失败：{exc}",
+                        f"HTTP 请求重试 {self.retry} 次后仍失败：{_safe_error(exc)}",
                     )
-        raise RuntimeError(f"HTTP 请求失败：{error}") from error
+        safe_error = _safe_error(error)
+        raise RuntimeError(f"HTTP 请求失败：{safe_error}") from error
 
 
 def _title_key(title):
@@ -508,6 +521,71 @@ class OpenSubtitlesSource:
         if not isinstance(url, str) or not url.startswith(("https://", "http://")):
             raise RuntimeError("OpenSubtitles 未返回有效下载链接（可能是配额或权限限制）")
         return url
+
+
+class SubDLSource:
+    name = "SubDL"
+    api = "https://api.subdl.com/api/v1/subtitles"
+    download_host = "https://dl.subdl.com"
+
+    def __init__(self, api_key):
+        self.api_key = str(api_key or "").strip()
+
+    def search(self, code, http=None, diagnostic=None):
+        if not self.api_key:
+            raise RuntimeError("未配置 SubDL API Key")
+        client = http or Http()
+        params = urllib.parse.urlencode({
+            "api_key": self.api_key,
+            "film_name": code,
+            "languages": "ZH",
+            "type": "movie",
+            "subs_per_page": 30,
+        })
+        url = f"{self.api}?{params}"
+        _report(diagnostic, "info", f"[{self.name}] 搜索番号 {code}")
+        payload = client.get(url, headers={"Accept": "application/json"})
+        try:
+            response = json.loads(payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("SubDL 返回了无效 JSON") from exc
+        if not isinstance(response, dict) or response.get("status") is not True:
+            error = response.get("error") if isinstance(response, dict) else None
+            raise RuntimeError(f"SubDL 搜索失败：{_safe_error(error or '返回格式异常')}")
+        subtitles = response.get("subtitles")
+        if not isinstance(subtitles, list):
+            raise RuntimeError("SubDL 返回格式异常")
+
+        wanted = {
+            re.sub(r"[^A-Z0-9]", "", candidate.upper())
+            for candidate in extract_codes(f"{code}.mp4")
+        }
+        results = []
+        for item in subtitles:
+            if not isinstance(item, dict):
+                continue
+            language = str(item.get("language") or item.get("lang") or "").upper()
+            if not (language == "ZH" or language.startswith(("ZH_", "ZH-"))
+                    or "CHINESE" in language):
+                continue
+            title = str(item.get("release_name") or item.get("name") or "")
+            found = {
+                re.sub(r"[^A-Z0-9]", "", match.group(0).upper())
+                for match in CODE_RE.finditer(title)
+            }
+            if not wanted.intersection(found):
+                continue
+            rel = str(item.get("url") or "")
+            if not re.fullmatch(r"/subtitle/[A-Za-z0-9._-]+(?:\.zip|\.srt)", rel):
+                continue
+            results.append({"rel": rel, "title": title or code})
+        _report(diagnostic, "info", f"[{self.name}] 找到 {len(results)} 个番号匹配中文字幕候选")
+        return results
+
+    def subtitle_url(self, rel, http=None, diagnostic=None):
+        if not re.fullmatch(r"/subtitle/[A-Za-z0-9._-]+(?:\.zip|\.srt)", str(rel)):
+            raise ValueError("SubDL 字幕下载路径无效")
+        return urllib.parse.urljoin(self.download_host, rel)
 
 
 class SubtitleSearchError(RuntimeError):

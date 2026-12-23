@@ -41,6 +41,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.config = config
         self.tasks = []
+        self.scanned_mode = None
         self.engine = None
         self.scan_worker = None
         self._auto_scan_pending = False
@@ -65,9 +66,16 @@ class MainWindow(QMainWindow):
         self.addToolBar(toolbar)
         toolbar.addWidget(QLabel("工作模式"))
         self.mode = QComboBox()
-        self.mode.addItem("fetch", "fetch")
-        self.mode.addItem("mux", "mux")
-        self.mode.addItem("full", "full")
+        for label, value in (
+            ("只下载字幕", "fetch"),
+            ("只封装已有字幕", "mux"),
+            ("下载缺少的字幕并封装", "full"),
+        ):
+            self.mode.addItem(label, value)
+        self.mode.setToolTip(
+            "“只封装已有字幕”会直接处理扫描目录中与视频匹配的字幕；"
+            "“下载缺少的字幕并封装”会先尝试下载缺失字幕，再封装并校验。"
+        )
         self.mode.setCurrentIndex(max(0, self.mode.findData(self.config.get("mode", "full"))))
         toolbar.addWidget(self.mode)
         toolbar.addSeparator()
@@ -186,9 +194,10 @@ class MainWindow(QMainWindow):
         self.mode.setEnabled(False)
         self.lb_state.setText("扫描中…")
         self.tasks = []
+        self.scanned_mode = self.mode.currentData()
         self.model.set_tasks([])
         self.scan_worker = _ScanWorker(
-            self._directories(), self.mode.currentData(), self.config.get("ffmpeg") or "ffmpeg")
+            self._directories(), self.scanned_mode, self.config.get("ffmpeg") or "ffmpeg")
         self.scan_worker.completed.connect(self._scan_completed)
         self.scan_worker.failed.connect(self._scan_failed)
         self.scan_worker.finished.connect(self._scan_thread_finished)
@@ -240,11 +249,16 @@ class MainWindow(QMainWindow):
             if not auto:
                 QMessageBox.information(self, APP_NAME, "没有可执行任务，请先扫描目录。")
             return
+        if self.scanned_mode != self.mode.currentData():
+            QMessageBox.information(
+                self, APP_NAME, "工作模式已更改，请重新扫描目录后再开始。",
+            )
+            return
         self.auto_run = auto
         self._auto_scan_pending = False
         self.progress.setRange(0, len(self.tasks))
         self.progress.setValue(0)
-        self.engine = Engine(self.tasks, self.mode.currentData(), self.config)
+        self.engine = Engine(self.tasks, self.scanned_mode, self.config)
         self.engine.sigLog.connect(self._log)
         self.engine.sigTask.connect(self.model.update_task)
         self.engine.sigProgress.connect(self._progress)

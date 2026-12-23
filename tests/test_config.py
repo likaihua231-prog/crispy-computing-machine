@@ -14,6 +14,7 @@ class ConfigTests(unittest.TestCase):
             self.assertEqual(config.get("download_threads"), 2)
             self.assertTrue(config.get("use_subtitlecat"))
             self.assertFalse(config.get("use_opensubtitles"))
+            self.assertFalse(config.get("use_subdl"))
 
     def test_roundtrip_and_chainable_load(self):
         with tempfile.TemporaryDirectory() as directory:

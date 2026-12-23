@@ -22,6 +22,8 @@ DEFAULTS = {
     "use_subtitlecat": True,
     "use_opensubtitles": False,
     "opensubtitles_api_key": "",
+    "use_subdl": False,
+    "subdl_api_key": "",
     "move_origin": True,
     "schedule_enabled": False,
     "use_idle_gate": False,

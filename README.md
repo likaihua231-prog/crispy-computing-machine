@@ -12,9 +12,11 @@ SubtitleMux 是 Windows 10/11 x64 桌面工具：扫描视频目录、从多个�
 
 站点适配器使用 `SubtitleSource` 接口（`search`、`subtitle_url`）；`fetch_subtitle` 接受有序的 `sources` 参数。可通过实现此接口并加入来源列表来适配其他字幕网站。由于网站搜索参数、页面结构和下载流程各异，仅提供一个搜索网址无法可靠地自动下载；每个新站点需按其实际页面适配和测试。
 
-SubtitleCat 默认启用。也可在设置中勾选 OpenSubtitles 并填写从 opensubtitles.com 申请的 API Key；程序会按视频番号搜索简体中文候选，再获取临时下载链接。API Key 保存在程序目录的 `config.json` 中，请勿分享该文件。URL 路径中的空格和非 ASCII 字符会在请求前编码；404 等非临时错误不会重复重试。
+SubtitleCat 默认启用。也可在设置中勾选 OpenSubtitles 并填写从 opensubtitles.com 申请的 API Key，或勾选 SubDL 并填写从 [SubDL API 页面](https://subdl.com/panel/api) 申请的 API Key；这两个来源均需要各自的 API Key，并会按番号搜索中文字幕候选。API Key 保存在程序目录的 `config.json` 中，请勿分享该文件。URL 路径中的空格和非 ASCII 字符会在请求前编码；404 等非临时错误不会重复重试。
 
 日志会显示字幕末条时间与视频时长的差值。该差值只能提示字幕版本/剪辑长度不同，不能推断字幕整体提前或延后；若确认是恒定时间偏移，可在设置中调整“字幕整体平移（秒）”。程序不会根据片尾差值自动平移字幕。
+
+主界面的工作模式为“只下载字幕”“只封装已有字幕”或“下载缺少的字幕并封装”。最后一种会直接使用扫描目录里匹配到的视频字幕文件，并执行封装与校验；模式更改后需要重新扫描，以保证扫描任务与执行模式一致。
 
 ## Windows 绿色版
 

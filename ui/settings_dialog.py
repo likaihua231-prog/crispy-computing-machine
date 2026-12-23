@@ -26,11 +26,14 @@ class SettingsDialog(QDialog):
         self._line_field(form, "代理地址", "proxy")
         self._check_field(form, "搜索 SubtitleCat", "use_subtitlecat")
         self._check_field(form, "搜索 OpenSubtitles", "use_opensubtitles")
-        api_key = QLineEdit(str(self.config.get("opensubtitles_api_key", "")))
-        api_key.setEchoMode(QLineEdit.EchoMode.Password)
-        api_key.setPlaceholderText("在 opensubtitles.com 申请 API Key")
-        form.addRow("OpenSubtitles API Key", api_key)
-        self.fields["opensubtitles_api_key"] = api_key
+        self._api_key_field(
+            form, "OpenSubtitles API Key", "opensubtitles_api_key",
+            "在 opensubtitles.com 申请",
+        )
+        self._check_field(form, "搜索 SubDL", "use_subdl")
+        self._api_key_field(
+            form, "SubDL API Key", "subdl_api_key", "在 subdl.com/panel/api 申请",
+        )
         self._double_field(form, "请求间隔（秒）", "http_gap", 0, 30, 0.2)
         self._spin_field(form, "下载并发数", "download_threads", 1, 8)
         self._spin_field(form, "失败重试次数", "retry", 0, 5)
@@ -58,8 +61,13 @@ class SettingsDialog(QDialog):
         form.addRow("执行时间", times)
         self.fields["schedule_times"] = times
         mode = QComboBox()
-        mode.addItems(["fetch", "mux", "full"])
-        mode.setCurrentText(config.get("mode", "full"))
+        for label, value in (
+            ("只下载字幕", "fetch"),
+            ("只封装已有字幕", "mux"),
+            ("下载缺少的字幕并封装", "full"),
+        ):
+            mode.addItem(label, value)
+        mode.setCurrentIndex(max(0, mode.findData(config.get("mode", "full"))))
         form.addRow("巡检模式", mode)
         self.fields["mode"] = mode
 
@@ -75,6 +83,13 @@ class SettingsDialog(QDialog):
 
     def _line_field(self, form, label, key):
         field = QLineEdit(str(self.config.get(key, "")))
+        form.addRow(label, field)
+        self.fields[key] = field
+
+    def _api_key_field(self, form, label, key, placeholder):
+        field = QLineEdit(str(self.config.get(key, "")))
+        field.setEchoMode(QLineEdit.EchoMode.Password)
+        field.setPlaceholderText(placeholder)
         form.addRow(label, field)
         self.fields[key] = field
 
@@ -127,15 +142,20 @@ class SettingsDialog(QDialog):
 
     def _save(self):
         if not (self.fields["use_subtitlecat"].isChecked()
-                or self.fields["use_opensubtitles"].isChecked()):
+                or self.fields["use_opensubtitles"].isChecked()
+                or self.fields["use_subdl"].isChecked()):
             QMessageBox.warning(self, "设置无效", "至少选择一个字幕源。")
             return
-        if (self.fields["use_opensubtitles"].isChecked()
-                and not self.fields["opensubtitles_api_key"].text().strip()):
-            QMessageBox.warning(
-                self, "设置无效", "启用 OpenSubtitles 前，请先填写 API Key。",
-            )
-            return
+        for enabled_key, api_key_key, source_name in (
+            ("use_opensubtitles", "opensubtitles_api_key", "OpenSubtitles"),
+            ("use_subdl", "subdl_api_key", "SubDL"),
+        ):
+            if (self.fields[enabled_key].isChecked()
+                    and not self.fields[api_key_key].text().strip()):
+                QMessageBox.warning(
+                    self, "设置无效", f"启用 {source_name} 前，请先填写 API Key。",
+                )
+                return
         for key, field in self.fields.items():
             if isinstance(field, QLineEdit):
                 value = field.text().strip()
@@ -151,7 +171,7 @@ class SettingsDialog(QDialog):
             elif isinstance(field, QCheckBox):
                 self.config.set(key, field.isChecked())
             elif isinstance(field, QComboBox):
-                self.config.set(key, field.currentText())
+                self.config.set(key, field.currentData())
             else:
                 self.config.set(key, field.value())
         self.config.set("schedule_days", [c.text() for c in self.day_checks if c.isChecked()])

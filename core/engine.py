@@ -10,8 +10,8 @@ from PySide6.QtCore import QThread, Signal
 
 from . import mux
 from .subtitle import (
-    Http, OpenSubtitlesSource, SubtitleCatSource, VIDEO_EXT, apply_shift,
-    fetch_subtitle, find_subtitle, find_subtitles, uniq_path,
+    Http, OpenSubtitlesSource, SubtitleCatSource, SubDLSource, VIDEO_EXT,
+    apply_shift, fetch_subtitle, find_subtitle, find_subtitles, uniq_path,
 )
 
 S_PENDING = "pending"
@@ -126,6 +126,8 @@ class Engine(QThread):
             self.subtitle_sources.append(
                 OpenSubtitlesSource(config.get("opensubtitles_api_key", ""))
             )
+        if config.get("use_subdl", False):
+            self.subtitle_sources.append(SubDLSource(config.get("subdl_api_key", "")))
         self._stats = {
             "download_success": 0, "download_fail": 0,
             "mux_success": 0, "mux_fail": 0,
