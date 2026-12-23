@@ -10,8 +10,8 @@ from PySide6.QtCore import QThread, Signal
 
 from . import mux
 from .subtitle import (
-    Http, SUBTITLE_SUFFIXES, VIDEO_EXT, apply_shift, fetch_subtitle,
-    find_subtitle, uniq_path,
+    Http, VIDEO_EXT, apply_shift, fetch_subtitle, find_subtitle,
+    find_subtitles, uniq_path,
 )
 
 S_PENDING = "pending"
@@ -67,11 +67,7 @@ def scan(directories, mode, ffmpeg="ffmpeg"):
                 duration = mux.video_duration(path, ffmpeg)
             except (OSError, RuntimeError):
                 duration = 0.0
-            alternates = tuple(
-                str(path.with_name(path.stem + suffix))
-                for suffix in SUBTITLE_SUFFIXES
-                if path.with_name(path.stem + suffix).is_file()
-            )
+            alternates = tuple(find_subtitles(path))
             tasks.append(Task(
                 tid=len(tasks), name=path.name, path=str(path), stem=path.stem,
                 src_dir=str(root), sub_path=subtitle or "", dur=duration,

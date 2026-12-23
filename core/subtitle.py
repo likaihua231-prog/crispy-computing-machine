@@ -306,13 +306,46 @@ def fetch_subtitle(video_path, duration, http=None):
     raise RuntimeError("未找到通过校验的简体中文字幕")
 
 
-def find_subtitle(video_path):
+def find_subtitles(video_path):
     path = Path(video_path)
-    for suffix in SUBTITLE_SUFFIXES:
-        candidate = path.with_name(path.stem + suffix)
-        if candidate.is_file():
-            return str(candidate)
-    return None
+    try:
+        candidates = [
+            item for item in path.parent.iterdir()
+            if item.is_file() and item.suffix.casefold() in SUB_EXT
+        ]
+    except OSError as exc:
+        raise RuntimeError(f"无法读取字幕目录 {path.parent}: {exc}") from exc
+
+    exact_names = {
+        (path.stem + suffix).casefold(): index
+        for index, suffix in enumerate(SUBTITLE_SUFFIXES)
+    }
+    video_codes = set(extract_codes(path.name))
+
+    def rank(candidate):
+        name = candidate.name.casefold()
+        if name in exact_names:
+            return (0, exact_names[name], name)
+        language_rank = next(
+            (index for index, suffix in enumerate(SUBTITLE_SUFFIXES)
+             if name.endswith(suffix.casefold())),
+            len(SUBTITLE_SUFFIXES),
+        )
+        return (1, language_rank, name)
+
+    matched = []
+    for candidate in candidates:
+        if candidate.name.casefold() in exact_names:
+            matched.append(candidate)
+            continue
+        if video_codes and video_codes.intersection(extract_codes(candidate.name)):
+            matched.append(candidate)
+    return [str(candidate) for candidate in sorted(matched, key=rank)]
+
+
+def find_subtitle(video_path):
+    candidates = find_subtitles(video_path)
+    return candidates[0] if candidates else None
 
 
 def uniq_path(path):
