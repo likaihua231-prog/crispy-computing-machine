@@ -12,6 +12,10 @@ from pathlib import Path
 SITE = "https://www.subtitlecat.com"
 VIDEO_EXT = {".mp4", ".mkv", ".mov", ".avi", ".ts", ".wmv", ".flv", ".webm"}
 SUB_EXT = {".srt", ".ass", ".ssa"}
+SUBTITLE_SUFFIXES = (
+    ".zh.srt", ".zh.ass", ".zh-CN.srt", "-zh-CN.srt",
+    "-zh.srt", ".srt", ".ass", ".ssa",
+)
 PREFIX_RE = re.compile(r"^[^@]{0,40}@")
 BRACKET_RE = re.compile(r"[\(（\[【][^\)）\]】]{0,20}[\)）\]】]")
 TAIL_WORDS = re.compile(
@@ -304,7 +308,7 @@ def fetch_subtitle(video_path, duration, http=None):
 
 def find_subtitle(video_path):
     path = Path(video_path)
-    for suffix in (".zh.srt", ".zh.ass", ".srt", ".ass", ".ssa"):
+    for suffix in SUBTITLE_SUFFIXES:
         candidate = path.with_name(path.stem + suffix)
         if candidate.is_file():
             return str(candidate)

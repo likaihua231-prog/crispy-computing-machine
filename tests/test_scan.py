@@ -26,6 +26,17 @@ class ScanTests(unittest.TestCase):
             self.assertEqual(mux_tasks[0].dur, 42.0)
             self.assertIn(str(root / "with.srt"), mux_tasks[0].allsubs)
 
+    def test_subtitlecat_language_suffix_is_recognized(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "STARS-209.FHD.mp4").write_bytes(b"video")
+            subtitle = root / "STARS-209.FHD-zh-CN.srt"
+            subtitle.write_text("subtitle", encoding="utf-8")
+            with patch("core.engine.mux.video_duration", return_value=42.0):
+                tasks = scan([directory], "mux")
+            self.assertEqual(len(tasks), 1)
+            self.assertEqual(Path(tasks[0].sub_path), subtitle)
+
 
 if __name__ == "__main__":
     unittest.main()

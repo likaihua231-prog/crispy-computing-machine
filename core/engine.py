@@ -9,7 +9,10 @@ from pathlib import Path
 from PySide6.QtCore import QThread, Signal
 
 from . import mux
-from .subtitle import Http, VIDEO_EXT, apply_shift, fetch_subtitle, find_subtitle, uniq_path
+from .subtitle import (
+    Http, SUBTITLE_SUFFIXES, VIDEO_EXT, apply_shift, fetch_subtitle,
+    find_subtitle, uniq_path,
+)
 
 S_PENDING = "pending"
 S_FETCHING = "fetching"
@@ -64,10 +67,9 @@ def scan(directories, mode, ffmpeg="ffmpeg"):
                 duration = mux.video_duration(path, ffmpeg)
             except (OSError, RuntimeError):
                 duration = 0.0
-            suffixes = (".zh.srt", ".zh.ass", ".srt", ".ass", ".ssa")
             alternates = tuple(
                 str(path.with_name(path.stem + suffix))
-                for suffix in suffixes
+                for suffix in SUBTITLE_SUFFIXES
                 if path.with_name(path.stem + suffix).is_file()
             )
             tasks.append(Task(
