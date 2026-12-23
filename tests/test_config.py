@@ -31,7 +31,7 @@ class ConfigTests(unittest.TestCase):
             path.write_text('{"mode":"mux"}', encoding="utf-8-sig")
             self.assertEqual(Config(path).load().get("mode"), "mux")
 
-    def test_legacy_proxy_settings_are_removed(self):
+    def test_legacy_config_keeps_proxy_preferences_and_migrates_retry(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
             path.write_text(
@@ -39,16 +39,23 @@ class ConfigTests(unittest.TestCase):
                 encoding="utf-8",
             )
             config = Config(path).load()
-            self.assertNotIn("use_proxy", config.data)
-            self.assertNotIn("proxy", config.data)
+            self.assertTrue(config.get("use_proxy"))
+            self.assertEqual(config.get("proxy"), "http://127.0.0.1:20085")
             self.assertEqual(config.get("retry"), 2)
 
     def test_explicit_no_retry_is_preserved_in_current_config(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory) / "config.json"
-            path.write_text('{"config_version":2,"retry":0}', encoding="utf-8")
+            path.write_text('{"config_version":3,"retry":0}', encoding="utf-8")
             config = Config(path).load()
             self.assertEqual(config.get("retry"), 0)
+
+    def test_proxy_defaults_to_disabled_and_can_be_enabled(self):
+        config = Config()
+        self.assertFalse(config.get("use_proxy"))
+        self.assertEqual(config.get("proxy"), "http://127.0.0.1:20085")
+        config.set("use_proxy", True)
+        self.assertTrue(config.get("use_proxy"))
 
 
 if __name__ == "__main__":

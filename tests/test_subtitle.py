@@ -1,5 +1,6 @@
 import unittest
 import urllib.error
+import urllib.request
 from unittest.mock import patch
 
 from core.subtitle import (
@@ -194,6 +195,19 @@ class SubtitleSearchTests(unittest.TestCase):
             self.assertEqual(http.get("https://example.test"), b"ok")
         self.assertTrue(any("后重试" in message for _, message in diagnostics))
         self.assertEqual(len(responses), 0)
+
+    def test_http_proxy_is_optional_and_uses_configured_address(self):
+        direct = Http(use_proxy=False, proxy="http://127.0.0.1:7890")
+        proxied = Http(use_proxy=True, proxy="http://127.0.0.1:7890")
+        direct_handlers = [h for h in direct.opener.handlers
+                           if isinstance(h, urllib.request.ProxyHandler)]
+        proxy_handler = next(h for h in proxied.opener.handlers
+                             if isinstance(h, urllib.request.ProxyHandler))
+        self.assertEqual(direct_handlers, [])
+        self.assertEqual(proxy_handler.proxies, {
+            "http": "http://127.0.0.1:7890",
+            "https": "http://127.0.0.1:7890",
+        })
 
 
 if __name__ == "__main__":

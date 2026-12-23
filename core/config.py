@@ -5,7 +5,7 @@ from pathlib import Path
 
 
 APP_NAME = "SubtitleMux"
-CONFIG_VERSION = 2
+CONFIG_VERSION = 3
 
 DEFAULTS = {
     "config_version": CONFIG_VERSION,
@@ -13,6 +13,8 @@ DEFAULTS = {
     "done_dir": "",
     "log_dir": "",
     "ffmpeg": "",
+    "use_proxy": False,
+    "proxy": "http://127.0.0.1:20085",
     "http_gap": 1.2,
     "download_threads": 2,
     "retry": 2,
@@ -55,14 +57,10 @@ class Config:
                 if isinstance(stored, dict):
                     self.data.update(stored)
                     if stored.get("config_version", 1) < CONFIG_VERSION:
-                        if self.data.get("retry") == 0:
+                        if stored.get("config_version", 1) < 2 and self.data.get("retry") == 0:
                             self.data["retry"] = DEFAULTS["retry"]
                         self.data["config_version"] = CONFIG_VERSION
                         migrated = True
-                    if "use_proxy" in self.data or "proxy" in self.data:
-                        migrated = True
-                    self.data.pop("use_proxy", None)
-                    self.data.pop("proxy", None)
             except (OSError, ValueError) as exc:
                 raise RuntimeError(f"无法读取配置文件 {self.path}: {exc}") from exc
         if not self.data.get("ffmpeg"):

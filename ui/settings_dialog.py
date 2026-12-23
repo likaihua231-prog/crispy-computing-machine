@@ -22,6 +22,8 @@ class SettingsDialog(QDialog):
         self._path_field(form, "日志目录", "log_dir", directory=True)
         self._path_field(form, "ffmpeg 路径", "ffmpeg", file=True)
 
+        self._check_field(form, "启用代理", "use_proxy")
+        self._line_field(form, "代理地址", "proxy")
         self._double_field(form, "请求间隔（秒）", "http_gap", 0, 30, 0.2)
         self._spin_field(form, "下载并发数", "download_threads", 1, 8)
         self._spin_field(form, "失败重试次数", "retry", 0, 5)
