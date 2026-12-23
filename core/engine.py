@@ -113,8 +113,8 @@ class Engine(QThread):
         log_dir = config.get("log_dir") or str(Path(config.path).parent / "logs")
         self.logger = Logger(log_dir, self._sink)
         self.http = Http(
-            use_proxy=config.get("use_proxy", True),
-            proxy=config.get("proxy", ""),
+            use_proxy=False,
+            proxy="",
             gap=config.get("http_gap", 1.2),
             retry=config.get("retry", 0),
         )
@@ -227,11 +227,9 @@ class Engine(QThread):
         started = time.monotonic()
         try:
             self.logger.log("info", f"开始执行：模式={self.mode}，任务数={len(self.tasks)}")
-            proxy_enabled = bool(self.config.get("use_proxy", True)
-                                 and self.config.get("proxy", ""))
             self.logger.log(
                 "info",
-                "字幕网络请求方式：" + ("使用设置中的代理" if proxy_enabled else "直连"),
+                "字幕网络请求方式：直连",
             )
             if self.mode in ("mux", "full"):
                 total = sum(Path(task.path).stat().st_size for task in self.tasks

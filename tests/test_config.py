@@ -31,6 +31,17 @@ class ConfigTests(unittest.TestCase):
             path.write_text('{"mode":"mux"}', encoding="utf-8-sig")
             self.assertEqual(Config(path).load().get("mode"), "mux")
 
+    def test_legacy_proxy_settings_are_removed(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "config.json"
+            path.write_text(
+                '{"use_proxy":true,"proxy":"http://127.0.0.1:20085"}',
+                encoding="utf-8",
+            )
+            config = Config(path).load()
+            self.assertNotIn("use_proxy", config.data)
+            self.assertNotIn("proxy", config.data)
+
 
 if __name__ == "__main__":
     unittest.main()

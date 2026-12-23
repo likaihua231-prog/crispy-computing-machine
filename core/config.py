@@ -11,8 +11,6 @@ DEFAULTS = {
     "done_dir": "",
     "log_dir": "",
     "ffmpeg": "",
-    "use_proxy": True,
-    "proxy": "http://127.0.0.1:20085",
     "http_gap": 1.2,
     "download_threads": 2,
     "retry": 0,
@@ -53,6 +51,8 @@ class Config:
                     stored = json.load(file)
                 if isinstance(stored, dict):
                     self.data.update(stored)
+                    self.data.pop("use_proxy", None)
+                    self.data.pop("proxy", None)
             except (OSError, ValueError) as exc:
                 raise RuntimeError(f"无法读取配置文件 {self.path}: {exc}") from exc
         if not self.data.get("ffmpeg"):
